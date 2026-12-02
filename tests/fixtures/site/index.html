@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Relay Test Shop</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #171a21;
+        --muted: #5d6575;
+        --line: #dfe3ea;
+        --accent: #5142c9;
+        --paper: #f7f8fa;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+        color: var(--ink);
+        background: var(--paper);
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 24px;
+        padding: 16px 28px;
+        border-bottom: 1px solid var(--line);
+        background: #fff;
+      }
+      .brand { font-weight: 700; letter-spacing: -0.02em; }
+      nav { display: flex; gap: 18px; }
+      nav a { color: var(--muted); text-decoration: none; font-size: 14px; }
+      nav a:hover { color: var(--accent); }
+      main { max-width: 880px; margin: 0 auto; padding: 32px 24px 80px; }
+      h1 { font-size: 30px; letter-spacing: -0.03em; margin: 0 0 6px; }
+      .lede { color: var(--muted); margin: 0 0 26px; }
+      form {
+        display: flex;
+        gap: 8px;
+        padding: 14px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: #fff;
+        margin-bottom: 22px;
+      }
+      input[type="search"] {
+        flex: 1;
+        min-width: 0;
+        padding: 9px 12px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        font-size: 14px;
+      }
+      button {
+        padding: 9px 14px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: #fff;
+        color: var(--ink);
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+      button:hover { filter: brightness(0.97); }
+      .row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
+      .card {
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: #fff;
+        padding: 16px 18px;
+        margin-bottom: 10px;
+      }
+      .card h2 { margin: 0; font-size: 16px; }
+      .card p { margin: 4px 0 0; color: var(--muted); font-size: 13.5px; }
+      .price { float: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+      .muted { color: var(--muted); font-size: 13.5px; }
+      #orders { margin-top: 18px; }
+      #orders .card { border-left: 3px solid var(--accent); }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span class="brand">Relay Test Shop</span>
+      <nav>
+        <a href="#catalog">Catalog</a>
+        <a href="#orders">Orders</a>
+        <a href="#support">Support</a>
+      </nav>
+    </header>
+    <main>
+      <h1>Local test catalog</h1>
+      <p class="lede">A tiny site served from your machine so Relay's browser automation can be exercised end to end.</p>
+
+      <form id="search-form" action="#catalog" method="get">
+        <input type="search" name="query" placeholder="Search products" aria-label="Search products" />
+        <button type="submit" class="primary">Search</button>
+      </form>
+
+      <div class="row">
+        <button type="button" id="load-orders">Load orders</button>
+        <button type="button" id="clear-orders">Clear orders</button>
+        <a href="#support"><button type="button">Contact support</button></a>
+      </div>
+
+      <section id="catalog">
+        <div class="card">
+          <span class="price">$189</span>
+          <h2>Arc Desk Light</h2>
+          <p>Warm, dimmable task light with a machined arm.</p>
+        </div>
+        <div class="card">
+          <span class="price">$64</span>
+          <h2>Field Notes Stand</h2>
+          <p>Aluminum stand for a notebook and a phone.</p>
+        </div>
+        <div class="card">
+          <span class="price">$148</span>
+          <h2>Quiet Keys 65</h2>
+          <p>Low-profile mechanical keyboard with silent switches.</p>
+        </div>
+      </section>
+
+      <section id="orders" aria-live="polite"></section>
+
+      <section id="support" style="margin-top: 32px">
+        <h2 style="font-size: 18px; margin-bottom: 4px">Support</h2>
+        <p class="muted">Email support@relay.test or use the form on the account page.</p>
+        <form id="support-form" action="#support" method="post">
+          <input type="email" name="email" placeholder="Your email" aria-label="Your email" />
+          <textarea name="message" placeholder="How can we help?" aria-label="How can we help?" rows="3" style="flex: 2"></textarea>
+          <button type="submit" class="primary">Send message</button>
+        </form>
+      </section>
+    </main>
+    <script>
+      const orders = [
+        { id: "ord_1042", status: "Shipped", total: "$189.00" },
+        { id: "ord_1043", status: "Processing", total: "$64.00" },
+        { id: "ord_1044", status: "Delivered", total: "$148.00" },
+      ];
+      const target = document.getElementById("orders");
+      document.getElementById("load-orders").addEventListener("click", () => {
+        target.innerHTML =
+          '<h2 style="font-size:18px;margin:0 0 8px">Recent orders</h2>' +
+          orders
+            .map(
+              (order) =>
+                '<div class="card"><span class="price">' +
+                order.total +
+                "</span><h2>" +
+                order.id +
+                "</h2><p>" +
+                order.status +
+                "</p></div>",
+            )
+            .join("");
+      });
+      document.getElementById("clear-orders").addEventListener("click", () => {
+        target.innerHTML = '<p class="muted">Orders cleared.</p>';
+      });
+      document.getElementById("search-form").addEventListener("submit", (event) => {
+        event.preventDefault();
+        const query = new FormData(event.currentTarget).get("query") || "";
+        target.innerHTML =
+          '<h2 style="font-size:18px;margin:0 0 8px">Search results</h2><p class="muted">No catalog matches for “' +
+          String(query).replace(/[<>&"]/g, "") +
+          '”.</p>';
+      });
+    </script>
+  </body>
+</html>

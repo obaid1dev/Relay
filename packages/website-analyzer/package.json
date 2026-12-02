@@ -1,0 +1,21 @@
+{
+  "name": "@relay/website-analyzer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@relay/shared": "*",
+    "playwright": "^1.65.1"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.2"
+  }
+}

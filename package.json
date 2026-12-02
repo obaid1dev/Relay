@@ -1,0 +1,36 @@
+{
+  "name": "relay",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Anything into MCP. Turn websites and APIs into local MCP servers.",
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=23.4.0"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c blue,magenta \"npm run dev -w @relay/backend\" \"npm run dev -w @relay/web\"",
+    "dev:api": "npm run dev -w @relay/backend",
+    "dev:web": "npm run dev -w @relay/web",
+    "build": "npm run build -w @relay/web",
+    "start": "npm run start -w @relay/backend",
+    "typecheck": "npm run typecheck -w @relay/shared && npm run typecheck -w @relay/api-analyzer && npm run typecheck -w @relay/mcp-generator && npm run typecheck -w @relay/website-analyzer && npm run typecheck -w @relay/backend && npm run typecheck -w @relay/web",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e:api": "node tests/e2e/api-flow.mjs",
+    "test:e2e:website": "node tests/e2e/website-flow.mjs",
+    "test:e2e:site": "node tests/fixtures/site/server.mjs 4320",
+    "playwright:install": "playwright install chromium"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^24.3.0",
+    "concurrently": "^9.2.0",
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.4"
+  }
+}

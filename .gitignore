@@ -1,0 +1,21 @@
+node_modules/
+dist/
+build/
+coverage/
+playwright-report/
+test-results/
+.env
+.env.local
+*.log
+.DS_Store
+Thumbs.db
+generated/
+.relay/
+.taste-skill/
+apps/desktop-web/dist/
+packages/*/dist/
+
+# Local agent tooling and the original brief, not part of the app
+.agents/
+skills-lock.json
+Prompt.txt
