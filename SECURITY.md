@@ -69,9 +69,15 @@ development APIs you control.
 
 - Each generated server runs as a separate child process with a bounded lifetime
   and captured output.
-- Browser sessions use dedicated Chromium profile folders under `RELAY_HOME`.
-  Relay never reads passwords or cookies from those profiles; it merely launches
-  the browser with the profile you signed in to.
+- Browser sessions use dedicated profile folders under `RELAY_HOME`. Relay opens
+  the installed Google Chrome through Playwright's official `channel: "chrome"`
+  by default, or Playwright Chromium if selected in Settings.
+- Relay never opens, reads, copies, or modifies the user's personal Chrome
+  profile. Cookies and signed-in state stay inside the dedicated Relay profile.
+- Relay does not use stealth plugins or fingerprint spoofing, and does not
+  disable browser security. If a site rejects an automated browser, Relay
+  reports the failure and offers a manual sign-in/recording workflow instead of
+  bypassing the check.
 - Browser actions only run the steps you reviewed, with timeouts.
 
 ### Destructive actions

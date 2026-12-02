@@ -19,6 +19,10 @@ function friendlyMessage(error: unknown): string {
   return "Analysis failed.";
 }
 
+function browserOptions() {
+  return { channel: getSettings().browserChannel, headless: false };
+}
+
 analyzeRouter.post(
   "/analyze/openapi",
   asyncHandler(async (req, res) => {
@@ -187,16 +191,16 @@ analyzeRouter.post(
     void (async () => {
       try {
         updateStep(job.id, "open", { status: "running", detail: `Session: ${session.name}` });
-        await openBrowserSession(descriptor);
+        await openBrowserSession(descriptor, browserOptions());
         updateStep(job.id, "open", {
           status: "done",
-          detail: "Chromium is open. You can sign in in that window; Relay never reads your credentials.",
+          detail: `${getSettings().browserChannel === "chrome" ? "Google Chrome" : "Chromium"} is open. You can sign in in that window; Relay never reads your credentials.`,
         });
         updateStep(job.id, "navigate", { status: "running", detail: body.url });
-        const navigated = await navigateSession(descriptor, body.url);
+        const navigated = await navigateSession(descriptor, body.url, browserOptions());
         updateStep(job.id, "navigate", { status: "done", detail: navigated.title || navigated.url });
         updateStep(job.id, "inspect", { status: "running" });
-        const inspection = await inspectSession(descriptor, body.url);
+        const inspection = await inspectSession(descriptor, body.url, browserOptions());
         updateSession(session.id, { currentUrl: inspection.url });
         updateStep(job.id, "inspect", {
           status: "done",

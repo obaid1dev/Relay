@@ -17,7 +17,7 @@ key: analysis is deterministic and everything runs locally.
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **OpenAPI file**            | Parses OpenAPI 3.0 / 3.1 JSON or YAML, resolves local `$ref`s, and turns every operation into an HTTP MCP tool.                                      |
 | **API documentation URL**   | Fetches the URL. If it is an OpenAPI document, it imports it. If it is HTML, Relay says so and lets you define endpoints by hand.                    |
-| **Website**                 | Opens the site in a real Chromium profile you control, inspects visible inputs and buttons, and records clicks to build a Playwright-backed tool.    |
+| **Website**                 | Opens the site in a visible, normal Chrome window with a dedicated Relay profile, inspects visible inputs and buttons, and records clicks to build a Playwright-backed tool. |
 
 Every generated project is a normal npm project using the official
 `@modelcontextprotocol/sdk` with a `StdioServerTransport`. You can open it, read
@@ -28,7 +28,7 @@ it, build it, and connect it to any MCP client.
 - **Overview** — projects, sessions, tests, and activity at a glance.
 - **My MCPs** — search, filter, start/stop, inspect tools, logs, and connection config.
 - **Create MCP** — a four-step wizard: choose a source, connect, select or edit tools, review and generate.
-- **Browser Sessions** — managed Chromium profiles, navigation, page inspection, and interaction recording.
+- **Browser Sessions** — dedicated Chrome profiles, visible windows with multiple tabs, navigation, page inspection, Google sign-in, and interaction recording.
 - **Activity** — an audit-style feed of analyses, generations, tests, and runtime events.
 - **Settings** — theme, generation defaults, browser visibility, network policy, storage, and reset.
 - **Docs** — built-in reference for generated servers and client configuration.
@@ -41,7 +41,7 @@ Dark is the default theme; a complete light theme is included.
 
 - **Node.js 23.4 or newer** (Relay uses the built-in `node:sqlite` module; tested on Node 24).
 - Windows 10/11, macOS, or Linux.
-- For website sources: Chromium, installed once with `npm run playwright:install`.
+- For website sources: **Google Chrome** (recommended) or Playwright Chromium installed with `npm run playwright:install`.
 
 ---
 
@@ -90,6 +90,32 @@ whole loop works offline.
 
 ---
 
+## Browser architecture
+
+Relay does not ship a separate browser for Google sites. It detects the installed
+**Google Chrome** and opens it through Playwright's official `channel: "chrome"`.
+If Chrome is not installed, choose **Playwright Chromium** in Settings and run
+`npm run playwright:install`.
+
+- Each session gets a dedicated profile under `~/.relay/profiles/<id>`. Relay
+  never opens, copies from, or modifies your personal Chrome profile.
+- Sessions open in a normal visible Chrome window with multiple tabs. The
+  Browser Sessions page lists tabs, opens new ones, switches between them, and
+  closes them.
+- **Connect account** opens Google's sign-in page in that window. You type the
+  password; Relay never reads it and never copies cookies.
+- The profile is stored on disk, so a sign-in survives Relay restarts. Reopen
+  the session to keep using it.
+- Generated website servers receive the same profile and channel, so they reuse
+  the signed-in session. A profile can only be used by one browser process at a
+  time: close the Relay session before running the generated server.
+- Relay uses no stealth plugins or fingerprint spoofing and does not disable
+  browser security. Google may still reject automated sessions. When that
+  happens, sign in manually and use the recording workflow; Relay will not
+  bypass Google's check.
+
+---
+
 ## How generation works
 
 For every project Relay writes a self-contained folder:
@@ -133,8 +159,9 @@ server. They are never written into generated source.
 | `RELAY_AUTH_HEADER`    | Header name for `apiKey` (for example `X-API-Key`).            |
 | `RELAY_HEADERS_JSON`   | JSON object of extra headers for `custom` auth.                |
 | `RELAY_TIMEOUT_MS`     | Per-request timeout.                                           |
-| `RELAY_BROWSER_PROFILE`| Chromium profile folder used by website servers.               |
-| `RELAY_BROWSER_HEADLESS`| Set to `false` to watch browser actions.                      |
+| `RELAY_BROWSER_PROFILE`| Dedicated profile folder used by website servers.               |
+| `RELAY_BROWSER_CHANNEL`| `chrome` (installed Google Chrome) or `chromium` (Playwright).  |
+| `RELAY_BROWSER_HEADLESS`| `true` to hide the browser window; default `false`.            |
 
 ---
 
@@ -149,7 +176,7 @@ packages/
   api-analyzer/       SSRF-safe fetch, OpenAPI parsing, tool planning
   mcp-generator/      Project writer and server templates
   mcp-runtime/        Process lifecycle, build, logs, MCP test client
-  website-analyzer/   Managed Chromium sessions, inspection, recording
+  website-analyzer/   Chrome sessions, tabs, inspection, recording, detection
 tests/
   unit/               Vitest unit tests
   fixtures/site/      Local test website for browser flows
@@ -167,7 +194,7 @@ Windows). Set `RELAY_HOME` to move it.
 ├── relay.db          # projects, sessions, settings, activity, logs
 ├── secret.key        # 32-byte AES key, created with owner-only permissions
 ├── projects/         # generated MCP servers
-└── profiles/         # Chromium profiles for browser sessions
+└── profiles/         # dedicated browser profiles for sessions
 ```
 
 See [`.env.example`](.env.example) for the supported environment variables.
@@ -187,6 +214,9 @@ See [`.env.example`](.env.example) for the supported environment variables.
   a process environment.
 - **Secret masking** — API responses expose only a masked hint and a timestamp,
   never the stored value. Logs and activity entries are scrubbed of credentials.
+- **Dedicated browser profiles** — every session uses a profile created under
+  `RELAY_HOME/profiles`. Relay refuses to open the user's personal Chrome
+  profile and never copies cookies from it.
 - **Confirmation for destructive work** — destructive HTTP operations and browser
   actions require an explicit acknowledgement; deletion of projects and sessions
   requires a typed confirmation.
@@ -227,7 +257,13 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 ## Troubleshooting
 
 - **`Cannot find module 'node:sqlite'`** — upgrade to Node 23.4 or newer.
-- **Website tools cannot find Chromium** — run `npm run playwright:install`.
+- **Website tools cannot find Chromium** — install Chrome, or run `npm run playwright:install` and select Playwright Chromium in Settings.
+- **Google says the browser may not be secure** — switch to Google Chrome in
+  Settings, open the session, click **Connect account**, and sign in manually in
+  the visible window. If Google still rejects automation, use the manual
+  recording workflow; Relay does not bypass Google's check.
+- **`Google Chrome was not found`** — install Chrome from google.com/chrome, or
+  select Playwright Chromium in Settings and run `npm run playwright:install`.
 - **`RELAY_BROWSER_PROFILE is not set`** — attach the tool to a browser session in
   the project's Connect tab, or set the variable yourself.
 - **A locator stopped matching** — the site changed. Re-record the action in

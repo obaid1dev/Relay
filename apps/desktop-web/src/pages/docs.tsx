@@ -294,16 +294,23 @@ RELAY_BROWSER_PROFILE=C:\\Users\\you\\.relay\\profiles\\...`}
     body: (
       <>
         <p>
-          A browser session is an isolated Chromium profile stored under Relay's data folder. You open it, sign in
-          yourself, and Relay reuses that profile. Cookies and passwords are never exported or written to generated
-          source — the server simply launches Chromium against the same profile folder.
+          A browser session is a dedicated profile stored under Relay's data folder. Relay opens the installed{" "}
+          <span className="text-ink">Google Chrome</span> through Playwright's official Chrome channel, in a normal
+          visible window with tabs. You sign in yourself; Relay reuses the same profile for generated website servers.
+          Cookies and passwords are never exported or written to generated source.
+        </p>
+        <p className="mt-3">
+          Use <span className="text-ink">Connect account</span> to open Google's sign-in page. If Google rejects the
+          automated browser, Relay cannot bypass that: sign in manually and use the recording workflow. Relay does not
+          use stealth plugins or fingerprint spoofing, and it never touches your personal Chrome profile.
         </p>
         <code className="mt-3 block rounded-[8px] border border-border bg-input px-3 py-2 font-mono text-[11px] text-muted">
-          npx playwright install chromium
+          npm run playwright:install&nbsp;&nbsp;# only for the Chromium fallback
         </code>
         <p className="mt-3">
-          Only one process can use a Chromium profile at a time. If a session is open in Relay, close it before starting
-          or testing a generated website server. Relay surfaces this as a clear error rather than a mysterious crash.
+          Only one process can use a profile at a time. If a session is open in Relay, close it before starting or
+          testing a generated website server. The profile folder is kept when you close the session, so a sign-in
+          survives Relay restarts.
         </p>
         <Notice tone="info" title="Recording is a guide">
           Recorded clicks and focus events are stored as locators for reference. Build the real action in the wizard so
@@ -326,6 +333,7 @@ RELAY_BROWSER_PROFILE=C:\\Users\\you\\.relay\\profiles\\...`}
             ["No secret logging", "Request bodies, headers, and credentials are not logged. Tool test output is redacted before it reaches the UI."],
             ["Timeouts", "Every HTTP request and browser action has a bounded timeout and response-size limit."],
             ["Confirmation", "Deleting servers, profiles, or all data requires a typed confirmation."],
+            ["Dedicated browser profile", "Sessions use profiles under Relay's data folder. Relay refuses to open your personal Chrome profile and never copies its cookies."],
           ].map(([title, body]) => (
             <div key={title} className="flex gap-2.5 rounded-[8px] border border-border bg-elevated/30 p-3">
               <Lock size={13} className="mt-0.5 shrink-0 text-faint" />

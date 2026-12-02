@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import { ZodError } from "zod";
+import { BrowserSessionError } from "@relay/website-analyzer";
 
 export class AppError extends Error {
   status: number;
@@ -42,6 +43,13 @@ export function errorMiddleware(error: unknown, _req: Request, res: Response, _n
   if (error instanceof AppError) {
     res.status(error.status).json({
       error: { code: error.code, message: error.message, details: error.details },
+    });
+    return;
+  }
+
+  if (error instanceof BrowserSessionError) {
+    res.status(409).json({
+      error: { code: error.code, message: error.message },
     });
     return;
   }

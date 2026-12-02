@@ -29,7 +29,7 @@ packages/
   api-analyzer/     SSRF-safe fetching, OpenAPI parsing, tool planning
   mcp-generator/    Project writer and the generated-server templates
   mcp-runtime/      Process lifecycle, build/install, MCP stdio test client
-  website-analyzer/ Chromium sessions, page inspection, interaction recording
+  website-analyzer/ Chrome detection, sessions, tabs, page inspection, recording
 tests/
   unit/             Vitest suites
   e2e/              Scripts that drive the running backend end to end
@@ -82,7 +82,7 @@ npm run test:e2e:website
 
 This opens a managed session, inspects the fixture site, builds a browser tool
 from a discovered element, generates and compiles it, closes the session, then
-runs the tool so the generated server launches its own Chromium.
+runs the tool so the generated server launches its own Chrome window.
 
 Generated projects are written under `$RELAY_HOME/projects`; their build output
 is real, so a failure here is a real failure.

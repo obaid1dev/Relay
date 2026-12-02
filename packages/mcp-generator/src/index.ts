@@ -124,12 +124,15 @@ function envExample(input: GenerateProjectInput): string {
   ];
   if (input.sourceType === "website") {
     lines.push(
-      "# Chromium profile that holds the signed-in session.",
+      "# Dedicated browser profile that holds the signed-in session.",
       "# Relay passes this automatically when it runs the server.",
       "RELAY_BROWSER_PROFILE=",
       "",
-      "# Set to false to watch the automation in a visible browser.",
-      "# RELAY_BROWSER_HEADLESS=true",
+      "# chrome (installed Google Chrome, recommended) or chromium (Playwright build).",
+      "# RELAY_BROWSER_CHANNEL=chrome",
+      "",
+      "# false shows a visible browser window; true runs headless.",
+      "# RELAY_BROWSER_HEADLESS=false",
       "",
     );
   }
@@ -169,14 +172,16 @@ npm start
   const websiteSection = isWebsite
     ? `## Browser profile
 
-These tools drive Chromium with Playwright. They use the profile path in \`RELAY_BROWSER_PROFILE\`, which Relay injects when it runs the server.
+These tools drive a real browser with Playwright. By default they launch the installed Google Chrome (\`RELAY_BROWSER_CHANNEL=chrome\`) with a dedicated profile folder from \`RELAY_BROWSER_PROFILE\`, which Relay injects when it runs the server. Set \`RELAY_BROWSER_CHANNEL=chromium\` to use Playwright's bundled Chromium instead.
 
 To run this project without Relay:
 
-1. Install Chromium once: \`npx playwright install chromium\`.
-2. Point \`RELAY_BROWSER_PROFILE\` at a Chromium profile folder. Use the folder Relay created (shown in **Browser Sessions**) so the signed-in session is preserved, or an empty folder that you sign in to separately.
-3. Close any other Chromium instance using that profile — a profile can only be opened by one process at a time.
-4. Set \`RELAY_BROWSER_HEADLESS=false\` if you want to watch the automation.
+1. Install Google Chrome, or run \`npx playwright install chromium\` if you choose the Chromium channel.
+2. Point \`RELAY_BROWSER_PROFILE\` at the dedicated profile folder Relay created (shown in **Browser Sessions**) so the signed-in session is preserved. Never point it at your personal Chrome profile.
+3. Close any other browser using that profile — a profile can only be opened by one process at a time. Close the matching Relay session before running this server.
+4. Leave \`RELAY_BROWSER_HEADLESS=false\` while signing in; set it to \`true\` for background runs.
+
+Relay does not use stealth plugins or fingerprint spoofing, and it does not copy cookies from your personal browser. If a site (including Google) rejects an automated session, sign in manually in the dedicated Chrome window and use the manual workflow in Relay. Google may still refuse automation; Relay cannot bypass that.
 
 The server never reads or prints cookies, localStorage, or passwords. It only performs the steps recorded in \`src/actions.ts\` and returns visible page text or a screenshot.
 `

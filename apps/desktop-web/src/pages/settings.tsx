@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
+  Chrome,
   Database,
   FolderCog,
   FolderOpen,
@@ -9,6 +10,7 @@ import {
   Info,
   Laptop,
   Moon,
+  RefreshCw,
   RotateCcw,
   Save,
   ShieldAlert,
@@ -18,7 +20,7 @@ import {
 } from "lucide-react";
 import type { AppSettings } from "@relay/shared";
 import { api, ApiError } from "../lib/api";
-import { queryKeys, useSettings, useUpdateSettings, useBootstrap } from "../hooks/use-app-data";
+import { queryKeys, useSettings, useUpdateSettings, useBootstrap, useBrowserStatus } from "../hooks/use-app-data";
 import { useTheme, type ThemeMode } from "../hooks/use-theme";
 import { useToast } from "../hooks/use-toast";
 import { cn, truncatePath } from "../lib/utils";
@@ -39,6 +41,8 @@ export function SettingsPage() {
   const bootstrap = useBootstrap();
   const update = useUpdateSettings();
   const { theme, setTheme } = useTheme();
+  const browserStatusQuery = useBrowserStatus();
+  const browserStatus = browserStatusQuery.data?.status;
 
   const settings = data?.settings;
   const system = bootstrap.data?.system;
@@ -67,6 +71,7 @@ export function SettingsPage() {
         defaultTimeoutMs: form.defaultTimeoutMs,
         installOnGenerate: form.installOnGenerate,
         launchBrowserVisible: form.launchBrowserVisible,
+        browserChannel: form.browserChannel,
         autoStartOnLaunch: form.autoStartOnLaunch,
         allowPrivateNetworkSpecs: form.allowPrivateNetworkSpecs,
         onboardingComplete: form.onboardingComplete,
@@ -236,23 +241,85 @@ export function SettingsPage() {
             <Card className="overflow-hidden">
               <CardHeader
                 title="Browser automation"
-                description="Playwright drives a real Chromium with an isolated profile per session."
+                description="Relay opens a real browser with a dedicated profile per session. Your personal Chrome profile is never used."
+                actions={
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<RefreshCw size={11} />}
+                    loading={browserStatusQuery.isFetching}
+                    onClick={() => void browserStatusQuery.refetch()}
+                  >
+                    Recheck
+                  </Button>
+                }
               />
               <div className="space-y-4 p-4 sm:p-5">
+                <SegmentedControl
+                  value={form.browserChannel}
+                  onChange={(next) => patch("browserChannel", next)}
+                  options={[
+                    {
+                      value: "chrome",
+                      label: (
+                        <span className="inline-flex items-center gap-1.5">
+                          <Chrome size={12} /> Google Chrome
+                        </span>
+                      ),
+                      description: browserStatus?.chrome.installed
+                        ? browserStatus.chrome.version
+                          ? `Installed · ${browserStatus.chrome.version}`
+                          : "Installed"
+                        : "Not detected",
+                    },
+                    {
+                      value: "chromium",
+                      label: (
+                        <span className="inline-flex items-center gap-1.5">
+                          <Info size={12} /> Playwright Chromium
+                        </span>
+                      ),
+                      description: browserStatus?.chromium.installed ? "Installed · fallback" : "Not installed",
+                    },
+                  ]}
+                />
+                <div className="space-y-1.5 rounded-[8px] border border-border bg-elevated/30 px-3 py-2.5 text-[11.5px]">
+                  <Row
+                    label="Google Chrome"
+                    value={
+                      browserStatus
+                        ? browserStatus.chrome.installed
+                          ? browserStatus.chrome.version ?? "installed"
+                          : "not found"
+                        : "checking…"
+                    }
+                    mono
+                  />
+                  <Row
+                    label="Playwright Chromium"
+                    value={browserStatus ? (browserStatus.chromium.installed ? "installed" : "not installed") : "checking…"}
+                    mono
+                  />
+                  <Row label="Dedicated profiles" value={browserStatus?.profileRoot ?? "~/.relay/profiles"} mono />
+                </div>
                 <div className="divide-y divide-border">
                   <Switch
                     checked={form.launchBrowserVisible}
                     onChange={(next) => patch("launchBrowserVisible", next)}
-                    label="Show the Chromium window"
-                    description="When off, sessions launch headless. Keep this on while signing in or building an action."
+                    label="Show the browser window"
+                    description="Keep this on for sign-in and recording. Generated website tools also open a visible window unless you turn this off."
                   />
                 </div>
-                <Notice tone="neutral" icon={<Info size={13} />} title="Browser engine">
-                  Relay uses the bundled Playwright Chromium build. If it is missing, run{" "}
-                  <code className="rounded border border-border bg-input px-1 py-0.5 font-mono text-[10.5px] text-ink">
-                    npx playwright install chromium
-                  </code>{" "}
-                  once in the repository.
+                <Notice
+                  tone={form.browserChannel === "chrome" && browserStatus && !browserStatus.chrome.installed ? "warning" : "neutral"}
+                  icon={<Chrome size={13} />}
+                  title="About Google sign-in"
+                >
+                  Relay uses Playwright's official Chrome channel and a dedicated profile folder. It never copies cookies
+                  from your personal browser, never uses stealth plugins, and never disables browser security. Google may
+                  still reject automated sessions; if that happens, sign in manually with{" "}
+                  <span className="text-ink">Connect account</span> in Browser Sessions, or use the manual recording
+                  workflow.
                 </Notice>
               </div>
             </Card>

@@ -249,15 +249,53 @@ export interface RelayProject {
   runStartedAt?: string;
 }
 
+export type BrowserChannel = "chrome" | "chromium";
+
+export interface BrowserTab {
+  id: string;
+  title: string;
+  url: string;
+  active: boolean;
+}
+
 export interface BrowserSession {
   id: string;
   name: string;
   status: "open" | "closed";
   profilePath: string;
   currentUrl?: string;
+  tabs?: BrowserTab[];
+  hasProfileData?: boolean;
   createdAt: string;
   updatedAt: string;
   assignedProjectCount?: number;
+}
+
+export interface BrowserAvailability {
+  installed: boolean;
+  version?: string;
+  executablePath?: string;
+  detail: string;
+}
+
+export interface BrowserStatus {
+  channel: BrowserChannel;
+  chrome: BrowserAvailability;
+  chromium: BrowserAvailability;
+  profileRoot: string;
+  openSessions: number;
+  sessions: Array<{ id: string; name: string; tabs: BrowserTab[] }>;
+  warning?: string;
+}
+
+export type BrowserAccountState = "signed_in" | "signed_out" | "unknown";
+
+export interface BrowserAccountCheck {
+  provider: "google";
+  state: BrowserAccountState;
+  url: string;
+  detail: string;
+  checkedAt: string;
 }
 
 export type ActivityType =
@@ -334,7 +372,7 @@ export interface AppSettings {
   defaultTimeoutMs: number;
   installOnGenerate: boolean;
   launchBrowserVisible: boolean;
-  browserChannel: "chromium";
+  browserChannel: BrowserChannel;
   autoStartOnLaunch: boolean;
   allowPrivateNetworkSpecs: boolean;
   onboardingComplete: boolean;

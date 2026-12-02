@@ -22,7 +22,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultTimeoutMs: 45000,
   installOnGenerate: true,
   launchBrowserVisible: true,
-  browserChannel: "chromium",
+  browserChannel: "chrome",
   autoStartOnLaunch: false,
   allowPrivateNetworkSpecs: false,
   onboardingComplete: false,

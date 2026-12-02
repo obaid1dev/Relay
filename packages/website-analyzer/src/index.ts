@@ -1,10 +1,37 @@
 import { chromium, type BrowserContext, type Page } from "playwright";
-import type { RecordedInteraction, WebsiteInspection } from "@relay/shared";
+import type {
+  BrowserAccountCheck,
+  BrowserAvailability,
+  BrowserChannel,
+  BrowserTab,
+  RecordedInteraction,
+  WebsiteInspection,
+} from "@relay/shared";
+import {
+  browserLaunchOptions,
+  detectChrome,
+  detectChromium,
+  isPersonalChromeProfile,
+} from "./chrome.js";
+
+export * from "./chrome.js";
 
 export interface SessionDescriptor {
   id: string;
   name: string;
   profilePath: string;
+}
+
+export interface BrowserLaunchOptions {
+  channel?: BrowserChannel;
+  headless?: boolean;
+}
+
+interface ManagedTab {
+  id: string;
+  page: Page;
+  title: string;
+  url: string;
 }
 
 interface ManagedSession {
@@ -13,10 +40,14 @@ interface ManagedSession {
   openedAt: string;
   recording: boolean;
   recorded: RecordedInteraction[];
+  channel: BrowserChannel;
+  tabs: Map<string, ManagedTab>;
+  activeTabId?: string;
 }
 
 const sessions = new Map<string, ManagedSession>();
 const closing = new Set<string>();
+let tabSequence = 0;
 
 export class BrowserSessionError extends Error {
   code: string;
@@ -27,48 +58,139 @@ export class BrowserSessionError extends Error {
   }
 }
 
-function friendlyLaunchError(error: unknown): BrowserSessionError {
+function friendlyLaunchError(error: unknown, channel: BrowserChannel): BrowserSessionError {
   const message = error instanceof Error ? error.message : String(error);
+  if (channel === "chrome" && /distribution ['"]?chrome['"]? (was )?not found|Chromium distribution/i.test(message)) {
+    return new BrowserSessionError(
+      "Google Chrome was not found by Playwright. Install Chrome from google.com/chrome, or switch to Playwright Chromium in Settings.",
+      "chrome_missing",
+    );
+  }
   if (/Executable doesn't exist|browserType.launch/i.test(message)) {
     return new BrowserSessionError(
-      "Playwright Chromium is not installed. Run `npx playwright install chromium` in the Relay folder and try again.",
+      "Playwright Chromium is not installed. Run `npx playwright install chromium` in the Relay folder, or switch to Google Chrome in Settings.",
       "chromium_missing",
     );
   }
   if (/ProcessSingleton|SingletonLock|EBUSY|profile.*(use|lock)|in use/i.test(message)) {
     return new BrowserSessionError(
-      "That browser profile is already in use by another Chromium process. Close the other browser window, then reopen this session.",
+      "That browser profile is already in use by another browser process. Close the other browser window, then reopen this session.",
       "profile_locked",
     );
   }
-  return new BrowserSessionError(`Chromium could not be launched: ${message.slice(0, 500)}`, "launch_failed");
+  const browserName = channel === "chrome" ? "Google Chrome" : "Chromium";
+  return new BrowserSessionError(`${browserName} could not be launched: ${message.slice(0, 500)}`, "launch_failed");
+}
+
+function assertDedicatedProfile(profilePath: string): void {
+  if (isPersonalChromeProfile(profilePath)) {
+    throw new BrowserSessionError(
+      "Relay will not use your personal Chrome profile. Sessions always use a dedicated profile folder created by Relay.",
+      "personal_profile",
+    );
+  }
 }
 
 export function isSessionOpen(id: string): boolean {
   return sessions.has(id);
 }
 
-export function getOpenSessionUrl(id: string): string | undefined {
-  const managed = sessions.get(id);
-  return managed?.context.pages()[0]?.url();
+function activeTab(managed?: ManagedSession): ManagedTab | undefined {
+  if (!managed) return undefined;
+  const selected = managed.activeTabId ? managed.tabs.get(managed.activeTabId) : undefined;
+  if (selected && !selected.page.isClosed()) return selected;
+  return [...managed.tabs.values()].filter((tab) => !tab.page.isClosed()).at(-1);
 }
 
-export async function openBrowserSession(session: SessionDescriptor): Promise<{ currentUrl?: string }> {
+function registerTab(managed: ManagedSession, page: Page): ManagedTab {
+  const existing = [...managed.tabs.values()].find((tab) => tab.page === page);
+  if (existing) return existing;
+
+  const tab: ManagedTab = { id: `tab-${++tabSequence}`, page, title: "", url: page.url() };
+  managed.tabs.set(tab.id, tab);
+  if (!managed.activeTabId) managed.activeTabId = tab.id;
+
+  const refreshTitle = () => {
+    if (page.isClosed()) return;
+    void page
+      .title()
+      .then((title) => {
+        tab.title = title;
+      })
+      .catch(() => undefined);
+  };
+
+  page.on("framenavigated", (frame) => {
+    if (frame !== page.mainFrame()) return;
+    tab.url = frame.url();
+    managed.activeTabId = tab.id;
+    refreshTitle();
+  });
+  page.on("domcontentloaded", () => {
+    tab.url = page.url();
+    refreshTitle();
+  });
+  page.on("close", () => {
+    managed.tabs.delete(tab.id);
+    if (managed.activeTabId === tab.id) managed.activeTabId = activeTab(managed)?.id;
+  });
+
+  refreshTitle();
+  return tab;
+}
+
+function tabInfo(managed: ManagedSession, tab: ManagedTab): BrowserTab {
+  return {
+    id: tab.id,
+    title: tab.title || tab.url || "New tab",
+    url: tab.url,
+    active: managed.activeTabId === tab.id,
+  };
+}
+
+export function getSessionTabs(id: string): BrowserTab[] {
+  const managed = sessions.get(id);
+  if (!managed) return [];
+  return [...managed.tabs.values()]
+    .filter((tab) => !tab.page.isClosed())
+    .map((tab) => tabInfo(managed, tab));
+}
+
+export function getOpenSessionUrl(id: string): string | undefined {
+  return activeTab(sessions.get(id))?.url;
+}
+
+export async function openBrowserSession(
+  session: SessionDescriptor,
+  options: BrowserLaunchOptions = {},
+): Promise<{ currentUrl?: string; tabs: BrowserTab[] }> {
   const existing = sessions.get(session.id);
   if (existing) {
-    const page = existing.context.pages()[0];
-    return { currentUrl: page?.url() };
+    return { currentUrl: getOpenSessionUrl(session.id), tabs: getSessionTabs(session.id) };
+  }
+
+  assertDedicatedProfile(session.profilePath);
+
+  const channel = options.channel ?? "chrome";
+  const headless = options.headless ?? false;
+  if (channel === "chrome") {
+    const chrome = await detectChrome();
+    if (!chrome.installed) {
+      throw new BrowserSessionError(
+        "Google Chrome is not installed. Install Chrome from google.com/chrome, or switch to Playwright Chromium in Settings.",
+        "chrome_missing",
+      );
+    }
   }
 
   let context: BrowserContext;
   try {
-    context = await chromium.launchPersistentContext(session.profilePath, {
-      headless: false,
-      viewport: { width: 1360, height: 900 },
-      args: ["--no-first-run", "--no-default-browser-check", "--disable-features=Translate"],
-    });
+    context = await chromium.launchPersistentContext(
+      session.profilePath,
+      browserLaunchOptions(channel, headless),
+    );
   } catch (error) {
-    throw friendlyLaunchError(error);
+    throw friendlyLaunchError(error, channel);
   }
 
   const managed: ManagedSession = {
@@ -77,8 +199,15 @@ export async function openBrowserSession(session: SessionDescriptor): Promise<{ 
     openedAt: new Date().toISOString(),
     recording: false,
     recorded: [],
+    channel,
+    tabs: new Map(),
   };
   sessions.set(session.id, managed);
+
+  for (const page of context.pages()) registerTab(managed, page);
+  context.on("page", (page) => {
+    registerTab(managed, page);
+  });
 
   await installRecorder(context, session.id);
 
@@ -87,9 +216,10 @@ export async function openBrowserSession(session: SessionDescriptor): Promise<{ 
     closing.delete(session.id);
   });
 
-  const page = context.pages()[0] ?? (await context.newPage());
-  page.on("framenavigated", () => undefined);
-  return { currentUrl: page.url() };
+  const page = activeTab(managed)?.page ?? (await context.newPage());
+  const tab = registerTab(managed, page);
+  managed.activeTabId = tab.id;
+  return { currentUrl: page.url(), tabs: getSessionTabs(session.id) };
 }
 
 export async function closeBrowserSession(id: string): Promise<boolean> {
@@ -106,16 +236,24 @@ export async function closeAllBrowserSessions(): Promise<void> {
   await Promise.all([...sessions.keys()].map((id) => closeBrowserSession(id)));
 }
 
-async function ensurePage(session: SessionDescriptor): Promise<{ page: Page; context: BrowserContext }> {
+async function ensurePage(
+  session: SessionDescriptor,
+  options: BrowserLaunchOptions = {},
+): Promise<{ page: Page; context: BrowserContext }> {
   let managed = sessions.get(session.id);
   if (!managed) {
-    await openBrowserSession(session);
+    await openBrowserSession(session, options);
     managed = sessions.get(session.id);
   }
   if (!managed) {
     throw new BrowserSessionError("The browser session could not be opened.", "open_failed");
   }
-  const page = managed.context.pages()[0] ?? (await managed.context.newPage());
+  const page =
+    activeTab(managed)?.page ??
+    managed.context.pages().find((candidate) => !candidate.isClosed()) ??
+    (await managed.context.newPage());
+  const tab = registerTab(managed, page);
+  managed.activeTabId = tab.id;
   return { page, context: managed.context };
 }
 
@@ -135,9 +273,10 @@ function normalizeInputUrl(raw: string): string {
 export async function navigateSession(
   session: SessionDescriptor,
   rawUrl: string,
+  options: BrowserLaunchOptions = {},
 ): Promise<{ url: string; title: string }> {
   const target = normalizeInputUrl(rawUrl);
-  const { page } = await ensurePage(session);
+  const { page } = await ensurePage(session, options);
   try {
     await page.goto(target, { waitUntil: "domcontentloaded", timeout: 45000 });
     await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => undefined);
@@ -157,9 +296,10 @@ export async function navigateSession(
 export async function inspectSession(
   session: SessionDescriptor,
   rawUrl: string,
+  options: BrowserLaunchOptions = {},
 ): Promise<WebsiteInspection> {
   const target = normalizeInputUrl(rawUrl);
-  const { page, context } = await ensurePage(session);
+  const { page, context } = await ensurePage(session, options);
   let title = "";
   try {
     await page.goto(target, { waitUntil: "domcontentloaded", timeout: 45000 });
@@ -195,6 +335,130 @@ export async function inspectSession(
     capturedAt: new Date().toISOString(),
     screenshotBase64,
   };
+}
+
+export async function openSessionTab(
+  session: SessionDescriptor,
+  rawUrl?: string,
+  options: BrowserLaunchOptions = {},
+): Promise<{ tab: BrowserTab; tabs: BrowserTab[] }> {
+  const { context } = await ensurePage(session, options);
+  const managed = sessions.get(session.id);
+  if (!managed) throw new BrowserSessionError("The browser session could not be opened.", "open_failed");
+
+  const page = await context.newPage();
+  const tab = registerTab(managed, page);
+  managed.activeTabId = tab.id;
+
+  try {
+    if (rawUrl?.trim()) {
+      const target = normalizeInputUrl(rawUrl);
+      await page.goto(target, { waitUntil: "domcontentloaded", timeout: 45000 });
+      tab.url = page.url();
+      tab.title = await page.title().catch(() => tab.title);
+    }
+    await page.bringToFront().catch(() => undefined);
+    return { tab: tabInfo(managed, tab), tabs: getSessionTabs(session.id) };
+  } catch (error) {
+    await page.close().catch(() => undefined);
+    const message = error instanceof Error ? error.message : String(error);
+    throw new BrowserSessionError(`Could not open that page: ${message.slice(0, 400)}`, "navigation_failed");
+  }
+}
+
+export async function activateSessionTab(id: string, tabId: string): Promise<BrowserTab[]> {
+  const managed = sessions.get(id);
+  if (!managed) throw new BrowserSessionError("Open the browser session first.", "not_open");
+  const tab = managed.tabs.get(tabId);
+  if (!tab || tab.page.isClosed()) throw new BrowserSessionError("That tab is no longer open.", "tab_not_found");
+  await tab.page.bringToFront().catch(() => undefined);
+  managed.activeTabId = tab.id;
+  return getSessionTabs(id);
+}
+
+export async function closeSessionTab(id: string, tabId: string): Promise<BrowserTab[]> {
+  const managed = sessions.get(id);
+  if (!managed) throw new BrowserSessionError("Open the browser session first.", "not_open");
+  const tab = managed.tabs.get(tabId);
+  if (!tab) throw new BrowserSessionError("That tab is no longer open.", "tab_not_found");
+  await tab.page.close().catch(() => undefined);
+  return getSessionTabs(id);
+}
+
+/**
+ * Opens Google's account page in a visible tab so the person can sign in
+ * manually. Relay never reads the password field, cookies, or tokens.
+ */
+export async function openAccountLogin(
+  session: SessionDescriptor,
+  options: BrowserLaunchOptions = {},
+): Promise<{ tab: BrowserTab; tabs: BrowserTab[] }> {
+  return openSessionTab(session, "https://accounts.google.com/", { ...options, headless: false });
+}
+
+/**
+ * Checks whether the dedicated profile is currently signed in by navigating a
+ * temporary tab to Google's account overview and reading the final URL only.
+ * It does not inspect credentials or cookies.
+ */
+export async function checkGoogleAccount(
+  session: SessionDescriptor,
+  options: BrowserLaunchOptions = {},
+): Promise<BrowserAccountCheck> {
+  const { context } = await ensurePage(session, { ...options, headless: false });
+  const page = await context.newPage();
+  const checkedAt = new Date().toISOString();
+  try {
+    await page.goto("https://myaccount.google.com/", { waitUntil: "domcontentloaded", timeout: 30000 });
+    await page.waitForTimeout(1500);
+    const url = page.url();
+    const hostname = new URL(url).hostname;
+    const signedOut =
+      hostname === "accounts.google.com" ||
+      (hostname === "www.google.com" && url.includes("/account/about"));
+    if (hostname === "myaccount.google.com") {
+      return {
+        provider: "google",
+        state: "signed_in",
+        url,
+        detail: "This profile is signed in to a Google account.",
+        checkedAt,
+      };
+    }
+    if (signedOut) {
+      return {
+        provider: "google",
+        state: "signed_out",
+        url,
+        detail: "Google asked for a sign-in. Use Connect account and sign in manually in the Chrome window.",
+        checkedAt,
+      };
+    }
+    return {
+      provider: "google",
+      state: "unknown",
+      url,
+      detail: "Google returned an unexpected page, so Relay could not determine the sign-in state.",
+      checkedAt,
+    };
+  } catch (error) {
+    return {
+      provider: "google",
+      state: "unknown",
+      url: page.url(),
+      detail: `Could not check the Google session: ${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}`,
+      checkedAt,
+    };
+  } finally {
+    await page.close().catch(() => undefined);
+  }
+}
+
+export async function getBrowserEnvironment(): Promise<{
+  chrome: BrowserAvailability;
+  chromium: BrowserAvailability;
+}> {
+  return { chrome: await detectChrome(), chromium: detectChromium() };
 }
 
 /**

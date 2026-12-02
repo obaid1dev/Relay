@@ -1,18 +1,27 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { Router } from "express";
 import { z } from "zod";
 import {
+  activateSessionTab,
+  checkGoogleAccount,
+  clearRecording,
   closeBrowserSession,
+  closeSessionTab,
+  getBrowserEnvironment,
   getOpenSessionUrl,
   getRecording,
+  getSessionTabs,
   isSessionOpen,
   navigateSession,
+  openAccountLogin,
   openBrowserSession,
+  openSessionTab,
   startRecording,
   stopRecording,
-  clearRecording,
+  type BrowserLaunchOptions,
   type SessionDescriptor,
 } from "@relay/website-analyzer";
 import { paths, inside } from "../config.js";
@@ -20,6 +29,7 @@ import {
   addActivity,
   deleteSessionRow,
   getSession,
+  getSettings,
   insertSession,
   listSessions,
   updateSession,
@@ -28,11 +38,18 @@ import { AppError, asyncHandler } from "../errors.js";
 
 export const sessionsRouter = Router();
 
+function launchOptions(): BrowserLaunchOptions {
+  return { channel: getSettings().browserChannel, headless: false };
+}
+
 function liveSession(session: ReturnType<typeof listSessions>[number]) {
+  const open = isSessionOpen(session.id);
   return {
     ...session,
-    status: isSessionOpen(session.id) ? ("open" as const) : ("closed" as const),
+    status: open ? ("open" as const) : ("closed" as const),
     currentUrl: getOpenSessionUrl(session.id) ?? session.currentUrl,
+    tabs: open ? getSessionTabs(session.id) : [],
+    hasProfileData: existsSync(path.join(session.profilePath, "Default")),
   };
 }
 
@@ -44,6 +61,34 @@ sessionsRouter.get(
   "/sessions",
   asyncHandler(async (_req, res) => {
     res.json({ sessions: listSessions().map(liveSession) });
+  }),
+);
+
+sessionsRouter.get(
+  "/browser/status",
+  asyncHandler(async (_req, res) => {
+    const settings = getSettings();
+    const environment = await getBrowserEnvironment();
+    const open = listSessions()
+      .filter((session) => isSessionOpen(session.id))
+      .map((session) => ({ id: session.id, name: session.name, tabs: getSessionTabs(session.id) }));
+    const warning =
+      settings.browserChannel === "chrome" && !environment.chrome.installed
+        ? "Google Chrome is selected but was not found. Install Chrome or switch to Playwright Chromium in Settings."
+        : settings.browserChannel === "chromium"
+          ? "Playwright Chromium is selected. Google may reject sign-in from this browser; switch to Google Chrome for Google sites."
+          : undefined;
+    res.json({
+      status: {
+        channel: settings.browserChannel,
+        chrome: environment.chrome,
+        chromium: environment.chromium,
+        profileRoot: paths.profiles,
+        openSessions: open.length,
+        sessions: open,
+        warning,
+      },
+    });
   }),
 );
 
@@ -69,7 +114,7 @@ sessionsRouter.post(
       type: "browser.session",
       status: "info",
       title: `Created browser session “${body.name}”`,
-      message: "A Chromium profile folder was created. No account is connected until you sign in.",
+      message: "A dedicated browser profile folder was created. No account is connected until you sign in manually.",
       meta: { sessionId: id },
     });
     res.status(201).json({ session: liveSession(session) });
@@ -92,15 +137,21 @@ sessionsRouter.post(
   asyncHandler(async (req, res) => {
     const session = getSession(String(req.params.id));
     if (!session) throw new AppError("That browser session does not exist.", 404, "session_not_found");
-    const result = await openBrowserSession(descriptor(session));
+    const result = await openBrowserSession(descriptor(session), launchOptions());
+    const browserName = getSettings().browserChannel === "chrome" ? "Google Chrome" : "Playwright Chromium";
     addActivity({
       type: "browser.session",
       status: "success",
       title: `Opened browser session “${session.name}”`,
-      message: "Sign in inside the Chromium window. Relay does not read or export credentials.",
+      message: `${browserName} is using a dedicated Relay profile. Sign in manually; Relay does not read or export credentials.`,
       meta: { sessionId: session.id },
     });
-    res.json({ status: "open", currentUrl: result.currentUrl, session: liveSession(getSession(session.id)!) });
+    res.json({
+      status: "open",
+      currentUrl: result.currentUrl,
+      tabs: result.tabs,
+      session: liveSession(getSession(session.id)!),
+    });
   }),
 );
 
@@ -109,19 +160,105 @@ sessionsRouter.post(
   asyncHandler(async (req, res) => {
     const session = getSession(String(req.params.id));
     if (!session) throw new AppError("That browser session does not exist.", 404, "session_not_found");
+    const currentUrl = getOpenSessionUrl(session.id) ?? session.currentUrl ?? null;
     const closed = await closeBrowserSession(session.id);
-    updateSession(session.id, {
-      currentUrl: getOpenSessionUrl(session.id) ?? session.currentUrl ?? null,
-    });
+    updateSession(session.id, { currentUrl });
     if (closed) {
       addActivity({
         type: "browser.session",
         status: "info",
         title: `Closed browser session “${session.name}”`,
+        message: "The dedicated profile was kept, so the next launch keeps its signed-in state.",
         meta: { sessionId: session.id },
       });
     }
     res.json({ status: "closed", closed });
+  }),
+);
+
+sessionsRouter.get(
+  "/sessions/:id/tabs",
+  asyncHandler(async (req, res) => {
+    const session = getSession(String(req.params.id));
+    if (!session) throw new AppError("That browser session does not exist.", 404, "session_not_found");
+    res.json({ tabs: getSessionTabs(session.id) });
+  }),
+);
+
+sessionsRouter.post(
+  "/sessions/:id/tabs",
+  asyncHandler(async (req, res) => {
+    const session = getSession(String(req.params.id));
+    if (!session) throw new AppError("That browser session does not exist.", 404, "session_not_found");
+    const body = z.object({ url: z.string().max(2000).optional() }).parse(req.body ?? {});
+    const result = await openSessionTab(descriptor(session), body.url, launchOptions());
+    if (result.tab.url && result.tab.url !== "about:blank") {
+      updateSession(session.id, { currentUrl: result.tab.url });
+    }
+    addActivity({
+      type: "browser.session",
+      status: "info",
+      title: `Opened a new tab in “${session.name}”`,
+      message: result.tab.url || "about:blank",
+      meta: { sessionId: session.id, tabId: result.tab.id },
+    });
+    res.json({ tab: result.tab, tabs: result.tabs, session: liveSession(getSession(session.id)!) });
+  }),
+);
+
+sessionsRouter.post(
+  "/sessions/:id/tabs/:tabId/activate",
+  asyncHandler(async (req, res) => {
+    const session = getSession(String(req.params.id));
+    if (!session) throw new AppError("That browser session does not exist.", 404, "session_not_found");
+    const tabs = await activateSessionTab(session.id, String(req.params.tabId));
+    res.json({ tabs, session: liveSession(getSession(session.id)!) });
+  }),
+);
+
+sessionsRouter.delete(
+  "/sessions/:id/tabs/:tabId",
+  asyncHandler(async (req, res) => {
+    const session = getSession(String(req.params.id));
+    if (!session) throw new AppError("That browser session does not exist.", 404, "session_not_found");
+    const tabs = await closeSessionTab(session.id, String(req.params.tabId));
+    res.json({ tabs, session: liveSession(getSession(session.id)!) });
+  }),
+);
+
+sessionsRouter.post(
+  "/sessions/:id/connect-account",
+  asyncHandler(async (req, res) => {
+    const session = getSession(String(req.params.id));
+    if (!session) throw new AppError("That browser session does not exist.", 404, "session_not_found");
+    const body = z.object({ provider: z.enum(["google"]).default("google") }).parse(req.body ?? {});
+    const result = await openAccountLogin(descriptor(session), launchOptions());
+    updateSession(session.id, { currentUrl: result.tab.url });
+    addActivity({
+      type: "browser.session",
+      status: "info",
+      title: `Opened Google sign-in for “${session.name}”`,
+      message:
+        "Sign in manually in the Chrome window. Relay never sees the password. Google may still reject automated browsers; Relay does not bypass that check.",
+      meta: { sessionId: session.id, provider: body.provider },
+    });
+    res.json({
+      provider: body.provider,
+      tab: result.tab,
+      tabs: result.tabs,
+      session: liveSession(getSession(session.id)!),
+      manual: true,
+    });
+  }),
+);
+
+sessionsRouter.post(
+  "/sessions/:id/check-account",
+  asyncHandler(async (req, res) => {
+    const session = getSession(String(req.params.id));
+    if (!session) throw new AppError("That browser session does not exist.", 404, "session_not_found");
+    const check = await checkGoogleAccount(descriptor(session), launchOptions());
+    res.json({ check });
   }),
 );
 
@@ -131,7 +268,7 @@ sessionsRouter.post(
     const session = getSession(String(req.params.id));
     if (!session) throw new AppError("That browser session does not exist.", 404, "session_not_found");
     const body = z.object({ url: z.string().min(1).max(2000) }).parse(req.body);
-    const result = await navigateSession(descriptor(session), body.url);
+    const result = await navigateSession(descriptor(session), body.url, launchOptions());
     updateSession(session.id, { currentUrl: result.url });
     addActivity({
       type: "browser.session",
@@ -171,7 +308,7 @@ sessionsRouter.delete(
       status: "warning",
       title: `Deleted browser session “${session.name}”`,
       message: deleteFiles
-        ? "The Chromium profile and its signed-in state were removed."
+        ? "The dedicated browser profile and its signed-in state were removed."
         : "The session record was removed; the profile folder was kept.",
       meta: { sessionId: session.id },
     });
@@ -189,8 +326,7 @@ sessionsRouter.post(
       type: "browser.session",
       status: "info",
       title: `Recording interactions in “${session.name}”`,
-      message: "Clicks and field focus are recorded. Typed values and passwords are never captured.",
-      meta: { sessionId: session.id },
+      message: "Clicks and field focus are recorded. Typed values and passwords are never captured.",      meta: { sessionId: session.id },
     });
     res.json({ recording: true });
   }),

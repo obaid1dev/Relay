@@ -17,7 +17,7 @@ function profilePath(): string {
   const value = process.env.RELAY_BROWSER_PROFILE?.trim();
   if (!value) {
     throw new Error(
-      "RELAY_BROWSER_PROFILE is not set. Point it at the Chromium profile created in Relay's Browser Sessions page, or set it to a local folder to start a new signed-out profile.",
+      "RELAY_BROWSER_PROFILE is not set. Point it at the dedicated browser profile created in Relay's Browser Sessions page, or set it to a local folder to start a new signed-out profile.",
     );
   }
   return value;
@@ -122,11 +122,14 @@ async function executeStep(page: Page, step: Step, input: Record<string, unknown
 
 function friendlyBrowserError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
+  if (/distribution ['"]?chrome['"]? (was )?not found|Chromium distribution/i.test(message)) {
+    return "Google Chrome is not installed or could not be found. Install Chrome from google.com/chrome, or set RELAY_BROWSER_CHANNEL=chromium and run `npx playwright install chromium`.";
+  }
   if (/ProcessSingleton|profile|EBUSY|in use|lock/i.test(message)) {
-    return "The browser profile is already open in another Chromium instance. Close the matching Browser Session in Relay (or its browser window) and try again.";
+    return "The browser profile is already open in another browser instance. Close the matching Browser Session in Relay (or its browser window) and try again.";
   }
   if (/Executable doesn't exist|browserType.launch/i.test(message)) {
-    return "Chromium is not installed for Playwright. Run `npx playwright install chromium` in the generated project folder.";
+    return "Chromium is not installed for Playwright. Run `npx playwright install chromium` in the generated project folder, or set RELAY_BROWSER_CHANNEL=chrome.";
   }
   if (/Timeout|timeout/i.test(message)) {
     return "The action timed out waiting for the page. Check that the site is reachable and the locators still match.";
@@ -139,14 +142,16 @@ export async function runBrowserAction(
   input: Record<string, unknown>,
 ): Promise<BrowserActionResult> {
   const timeout = timeoutFor(action);
-  const headless = process.env.RELAY_BROWSER_HEADLESS !== "false";
+  const channel = process.env.RELAY_BROWSER_CHANNEL === "chromium" ? undefined : ("chrome" as const);
+  const headless = process.env.RELAY_BROWSER_HEADLESS === "true";
   let context: BrowserContext | undefined;
 
   try {
     context = await chromium.launchPersistentContext(profilePath(), {
+      channel,
       headless,
-      viewport: { width: 1280, height: 900 },
-      args: ["--no-first-run", "--no-default-browser-check"],
+      viewport: { width: 1360, height: 900 },
+      args: ["--no-first-run", "--no-default-browser-check", "--disable-features=Translate"],
     });
     const page = context.pages()[0] ?? (await context.newPage());
     page.setDefaultTimeout(Math.min(timeout, 60000));

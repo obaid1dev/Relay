@@ -7,6 +7,7 @@ export const queryKeys = {
   projects: ["projects"] as const,
   project: (id: string) => ["project", id] as const,
   sessions: ["sessions"] as const,
+  browserStatus: ["browser-status"] as const,
   activity: (filters: Record<string, unknown>) => ["activity", filters] as const,
   stats: ["stats"] as const,
   settings: ["settings"] as const,
@@ -45,6 +46,15 @@ export function useSessions() {
     queryKey: queryKeys.sessions,
     queryFn: api.sessions.list,
     refetchInterval: 8_000,
+  });
+}
+
+export function useBrowserStatus() {
+  return useQuery({
+    queryKey: queryKeys.browserStatus,
+    queryFn: api.sessions.status,
+    refetchInterval: 15_000,
+    staleTime: 5_000,
   });
 }
 

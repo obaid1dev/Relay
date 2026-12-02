@@ -40,7 +40,7 @@ settingsRouter.patch(
         defaultTimeoutMs: z.number().int().min(1000).max(300000).optional(),
         installOnGenerate: z.boolean().optional(),
         launchBrowserVisible: z.boolean().optional(),
-        browserChannel: z.literal("chromium").optional(),
+        browserChannel: z.enum(["chrome", "chromium"]).optional(),
         autoStartOnLaunch: z.boolean().optional(),
         allowPrivateNetworkSpecs: z.boolean().optional(),
         onboardingComplete: z.boolean().optional(),

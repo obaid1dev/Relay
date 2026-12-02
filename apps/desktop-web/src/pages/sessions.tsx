@@ -3,22 +3,26 @@ import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
+  Chrome,
   CircleAlert,
   ExternalLink,
   Globe,
+  KeyRound,
   Link2,
   Loader2,
   MousePointerClick,
   Pencil,
   Plus,
   Radio,
+  RefreshCw,
+  ShieldCheck,
   Square,
   Trash2,
   X,
 } from "lucide-react";
-import type { BrowserSession, RecordedInteraction } from "@relay/shared";
+import type { BrowserSession, BrowserStatus, RecordedInteraction } from "@relay/shared";
 import { api, ApiError } from "../lib/api";
-import { queryKeys, useSessions } from "../hooks/use-app-data";
+import { queryKeys, useBrowserStatus, useSessions } from "../hooks/use-app-data";
 import { useToast } from "../hooks/use-toast";
 import { cn, timeAgo, truncatePath } from "../lib/utils";
 import { Badge } from "../components/ui/badge";
@@ -35,7 +39,9 @@ export function SessionsPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { data, isLoading, error } = useSessions();
+  const { data: statusData, isFetching: statusFetching, refetch: refetchStatus } = useBrowserStatus();
   const sessions = data?.sessions ?? [];
+  const status = statusData?.status;
 
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState("");
@@ -43,6 +49,8 @@ export function SessionsPage() {
   const [renameValue, setRenameValue] = useState("");
   const [navigateTarget, setNavigateTarget] = useState<BrowserSession | null>(null);
   const [navigateUrl, setNavigateUrl] = useState("https://");
+  const [tabTarget, setTabTarget] = useState<BrowserSession | null>(null);
+  const [tabUrl, setTabUrl] = useState("https://accounts.google.com/");
   const [recordTarget, setRecordTarget] = useState<BrowserSession | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<BrowserSession | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState("");
@@ -50,6 +58,7 @@ export function SessionsPage() {
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.sessions });
     void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.browserStatus });
   };
 
   const create = useMutation({
@@ -79,18 +88,76 @@ export function SessionsPage() {
     mutationFn: (id: string) => api.sessions.open(id),
     onSuccess: () => {
       refresh();
-      toast.info("Chromium opened", "Sign in inside that window. Relay never reads your credentials.");
+      toast.info(
+        status?.channel === "chromium" ? "Chromium opened" : "Chrome opened",
+        "Sign in manually in that window. Relay never reads your credentials, and Google may still reject automated sessions.",
+      );
     },
     onError: (mutationError: unknown) =>
-      toast.error("Could not open Chromium", mutationError instanceof ApiError ? mutationError.message : undefined),
+      toast.error("Could not open the browser", mutationError instanceof ApiError ? mutationError.message : undefined),
   });
 
   const close = useMutation({
     mutationFn: (id: string) => api.sessions.close(id),
     onSuccess: () => {
       refresh();
-      toast.success("Session closed");
+      toast.success("Session closed", "The dedicated profile was kept, so the sign-in survives.");
     },
+  });
+
+  const connect = useMutation({
+    mutationFn: (session: BrowserSession) => api.sessions.connectAccount(session.id),
+    onSuccess: (result) => {
+      refresh();
+      toast.info(
+        "Chrome opened for Google sign-in",
+        `Sign in manually${result.tab.title ? ` — ${result.tab.title}` : ""}. Relay never sees your password. Google may still reject automated browsers; if it does, use the manual workflow below.`,
+      );
+    },
+    onError: (mutationError: unknown) =>
+      toast.error(
+        "Could not open Google sign-in",
+        mutationError instanceof ApiError ? mutationError.message : undefined,
+      ),
+  });
+
+  const check = useMutation({
+    mutationFn: (session: BrowserSession) => api.sessions.checkAccount(session.id),
+    onSuccess: ({ check: result }) => {
+      if (result.state === "signed_in") toast.success("Google account connected", result.detail);
+      else if (result.state === "signed_out") toast.info("Not signed in yet", result.detail);
+      else toast.info("Sign-in state unknown", result.detail);
+    },
+    onError: (mutationError: unknown) =>
+      toast.error("Could not check the account", mutationError instanceof ApiError ? mutationError.message : undefined),
+  });
+
+  const openTab = useMutation({
+    mutationFn: (input: { session: BrowserSession; url: string }) =>
+      api.sessions.openTab(input.session.id, input.url),
+    onSuccess: (result) => {
+      setTabTarget(null);
+      refresh();
+      toast.success("New tab opened", result.tab.title || result.tab.url || "about:blank");
+    },
+    onError: (mutationError: unknown) =>
+      toast.error("Could not open the tab", mutationError instanceof ApiError ? mutationError.message : undefined),
+  });
+
+  const activateTab = useMutation({
+    mutationFn: (input: { session: BrowserSession; tabId: string }) =>
+      api.sessions.activateTab(input.session.id, input.tabId),
+    onSuccess: refresh,
+    onError: (mutationError: unknown) =>
+      toast.error("Could not switch tabs", mutationError instanceof ApiError ? mutationError.message : undefined),
+  });
+
+  const closeTab = useMutation({
+    mutationFn: (input: { session: BrowserSession; tabId: string }) =>
+      api.sessions.closeTab(input.session.id, input.tabId),
+    onSuccess: refresh,
+    onError: (mutationError: unknown) =>
+      toast.error("Could not close the tab", mutationError instanceof ApiError ? mutationError.message : undefined),
   });
 
   const navigateTo = useMutation({
@@ -121,7 +188,7 @@ export function SessionsPage() {
     <div className="page-enter space-y-6">
       <PageHeader
         title="Browser sessions"
-        description="A session is a persistent Chromium profile. Sign in yourself; Relay reuses the profile for generated MCP servers without exporting cookies."
+        description="Each session is a dedicated browser profile. Relay opens the installed Google Chrome by default, and reuses the same profile for generated MCP servers without exporting cookies."
         actions={
           <Button variant="primary" icon={<Plus size={14} />} onClick={() => setCreateOpen(true)}>
             New session
@@ -129,13 +196,7 @@ export function SessionsPage() {
         }
       />
 
-      <Notice tone="neutral" icon={<Globe size={13} />} title="First time using browser automation?">
-        Install the bundled Playwright Chromium once:{" "}
-        <code className="rounded border border-border bg-input px-1.5 py-0.5 font-mono text-[11px] text-ink">
-          npx playwright install chromium
-        </code>{" "}
-        — Relay will tell you if it is missing.
-      </Notice>
+      <BrowserStatusPanel status={status} fetching={statusFetching} onRefresh={() => void refetchStatus()} />
 
       {error ? (
         <EmptyState
@@ -153,7 +214,7 @@ export function SessionsPage() {
         <EmptyState
           icon={<Globe size={18} />}
           title="No browser sessions"
-          description="Create a profile to automate a logged-in website. Each session is isolated, so your work accounts never mix."
+          description="Create a dedicated browser profile to automate a logged-in website. It is separate from your personal Chrome profile, so work accounts never mix."
           actions={
             <Button variant="primary" icon={<Plus size={14} />} onClick={() => setCreateOpen(true)}>
               Create your first session
@@ -166,9 +227,14 @@ export function SessionsPage() {
             <SessionCard
               key={session.id}
               session={session}
+              status={status}
               busy={open.isPending && open.variables === session.id}
+              connectBusy={connect.isPending && connect.variables?.id === session.id}
+              checkBusy={check.isPending && check.variables?.id === session.id}
               onOpen={() => open.mutate(session.id)}
               onClose={() => close.mutate(session.id)}
+              onConnect={() => connect.mutate(session)}
+              onCheck={() => check.mutate(session)}
               onRename={() => {
                 setRenameTarget(session);
                 setRenameValue(session.name);
@@ -177,6 +243,12 @@ export function SessionsPage() {
                 setNavigateTarget(session);
                 setNavigateUrl(session.currentUrl && session.currentUrl !== "about:blank" ? session.currentUrl : "https://");
               }}
+              onNewTab={() => {
+                setTabTarget(session);
+                setTabUrl("https://accounts.google.com/");
+              }}
+              onActivateTab={(tabId) => activateTab.mutate({ session, tabId })}
+              onCloseTab={(tabId) => closeTab.mutate({ session, tabId })}
               onRecord={() => setRecordTarget(session)}
               onUse={() => navigate(`/create?source=website&session=${session.id}`)}
               onDelete={() => {
@@ -270,6 +342,38 @@ export function SessionsPage() {
         </Field>
       </Dialog>
 
+      <Dialog
+        open={Boolean(tabTarget)}
+        onClose={() => setTabTarget(null)}
+        title={`New tab in “${tabTarget?.name ?? ""}”`}
+        description="Opens in the visible browser window. Use this for Google sign-in or a second page."
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setTabTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => tabTarget && openTab.mutate({ session: tabTarget, url: tabUrl })}
+              loading={openTab.isPending}
+              disabled={!tabUrl.trim() || !tabUrl.trim().startsWith("http")}
+            >
+              Open tab
+            </Button>
+          </>
+        }
+      >
+        <Field label="URL" hint="Leave the default to open Google's sign-in page.">
+          <Input
+            autoFocus
+            value={tabUrl}
+            onChange={(event) => setTabUrl(event.target.value)}
+            placeholder="https://accounts.google.com/"
+            type="url"
+          />
+        </Field>
+      </Dialog>
+
       {recordTarget ? (
         <RecordingDialog
           session={recordTarget}
@@ -309,28 +413,100 @@ export function SessionsPage() {
   );
 }
 
+function BrowserStatusPanel({
+  status,
+  fetching,
+  onRefresh,
+}: {
+  status?: BrowserStatus;
+  fetching: boolean;
+  onRefresh: () => void;
+}) {
+  const channel = status?.channel;
+  const chrome = status?.chrome;
+  const healthy = channel === "chrome" && chrome?.installed;
+  const tone = !status ? "neutral" : healthy ? "success" : "warning";
+  const title = !status
+    ? "Checking installed browsers…"
+    : channel === "chrome"
+      ? chrome?.installed
+        ? `Using Google Chrome${chrome.version ? ` ${chrome.version}` : ""}`
+        : "Google Chrome is not installed"
+      : "Using Playwright Chromium";
+
+  return (
+    <Notice
+      tone={tone}
+      icon={<Chrome size={14} />}
+      title={title}
+      actions={
+        <Button variant="ghost" size="sm" onClick={onRefresh} loading={fetching} icon={<RefreshCw size={11} />}>
+          Recheck
+        </Button>
+      }
+    >
+      <div className="space-y-1">
+        <p>
+          {status?.warning ??
+            (channel === "chromium"
+              ? "Google may reject sign-in from Playwright Chromium. Switch to Google Chrome in Settings for Google sites."
+              : "Sessions use a dedicated Relay profile. Sign in manually in the visible Chrome window; Relay never reads or copies your personal Chrome profile.")}
+        </p>
+        <p className="text-[11px] text-faint">
+          Profiles: <span className="font-mono">{status?.profileRoot ?? "~/.relay/profiles"}</span>
+          {status ? ` · ${status.openSessions} open session${status.openSessions === 1 ? "" : "s"}` : ""}
+        </p>
+        <p className="text-[11px] text-faint">
+          No stealth plugins, fingerprint spoofing, or disabled browser security. If Google still rejects the automated
+          session, use <span className="text-muted">Connect account</span> and the manual recording workflow.
+        </p>
+      </div>
+    </Notice>
+  );
+}
+
 function SessionCard({
   session,
+  status,
   busy,
+  connectBusy,
+  checkBusy,
   onOpen,
   onClose,
+  onConnect,
+  onCheck,
   onRename,
   onNavigate,
+  onNewTab,
+  onActivateTab,
+  onCloseTab,
   onRecord,
   onUse,
   onDelete,
 }: {
   session: BrowserSession;
+  status?: BrowserStatus;
   busy: boolean;
+  connectBusy: boolean;
+  checkBusy: boolean;
   onOpen: () => void;
   onClose: () => void;
+  onConnect: () => void;
+  onCheck: () => void;
   onRename: () => void;
   onNavigate: () => void;
+  onNewTab: () => void;
+  onActivateTab: (tabId: string) => void;
+  onCloseTab: (tabId: string) => void;
   onRecord: () => void;
   onUse: () => void;
   onDelete: () => void;
 }) {
   const open = session.status === "open";
+  const channel = status?.channel ?? "chrome";
+  const browserName = channel === "chrome" ? "Google Chrome" : "Playwright Chromium";
+  const tabs = session.tabs ?? [];
+
   return (
     <Card interactive className="flex flex-col">
       <div className="flex items-start gap-3 p-4 pb-3">
@@ -340,7 +516,7 @@ function SessionCard({
             open ? "border-success/25 bg-success/10 text-success" : "border-border bg-elevated text-muted",
           )}
         >
-          <Globe size={16} />
+          {channel === "chrome" ? <Chrome size={16} /> : <Globe size={16} />}
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
@@ -374,9 +550,19 @@ function SessionCard({
 
       <div className="mx-4 mb-3 space-y-1.5 rounded-[8px] border border-border bg-elevated/30 px-2.5 py-2">
         <div className="flex items-center justify-between gap-2">
+          <span className="text-[10.5px] uppercase tracking-[0.06em] text-faint">Browser</span>
+          <span className="truncate text-[10.5px] text-muted">{browserName}</span>
+        </div>
+        <div className="flex items-center justify-between gap-2">
           <span className="text-[10.5px] uppercase tracking-[0.06em] text-faint">Profile</span>
           <span className="max-w-[26ch] truncate font-mono text-[10px] text-muted" title={session.profilePath}>
             {truncatePath(session.profilePath, 34)}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10.5px] uppercase tracking-[0.06em] text-faint">Sign-in data</span>
+          <span className={cn("text-[10.5px]", session.hasProfileData ? "text-ink" : "text-faint")}>
+            {session.hasProfileData ? "saved in profile" : "not signed in yet"}
           </span>
         </div>
         <div className="flex items-center justify-between gap-2">
@@ -387,23 +573,83 @@ function SessionCard({
         </div>
       </div>
 
+      {open ? (
+        <div className="mx-4 mb-3 overflow-hidden rounded-[8px] border border-border">
+          <div className="flex items-center justify-between gap-2 border-b border-border bg-elevated/30 px-2.5 py-1.5">
+            <span className="text-[10.5px] uppercase tracking-[0.06em] text-faint">Tabs · {tabs.length}</span>
+            <button
+              type="button"
+              onClick={onNewTab}
+              className="inline-flex items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[10.5px] text-muted transition-colors hover:bg-hover hover:text-ink"
+            >
+              <Plus size={10} /> New tab
+            </button>
+          </div>
+          <div className="divide-y divide-border">
+            {tabs.length === 0 ? (
+              <p className="px-2.5 py-2 text-[11px] text-faint">No tabs reported yet.</p>
+            ) : (
+              tabs.map((tab) => (
+                <div
+                  key={tab.id}
+                  className={cn(
+                    "flex items-center gap-1.5 px-2.5 py-1.5",
+                    tab.active ? "bg-accent-soft" : "hover:bg-hover",
+                  )}
+                >
+                  <button type="button" onClick={() => onActivateTab(tab.id)} className="min-w-0 flex-1 text-left">
+                    <span className="block truncate text-[11.5px] text-ink">{tab.title || "New tab"}</span>
+                    <span className="block truncate font-mono text-[9.5px] text-faint">
+                      {tab.url || "about:blank"}
+                    </span>
+                  </button>
+                  {tab.active ? <Badge tone="accent">active</Badge> : null}
+                  <button
+                    type="button"
+                    onClick={() => onCloseTab(tab.id)}
+                    aria-label="Close tab"
+                    className="rounded-[4px] p-0.5 text-faint transition-colors hover:bg-danger/10 hover:text-danger"
+                  >
+                    <X size={10} />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      ) : null}
+
       <div className="mt-auto flex flex-wrap items-center gap-1.5 border-t border-border bg-elevated/25 p-2.5">
         {open ? (
           <>
             <Button variant="secondary" size="sm" onClick={onNavigate} icon={<Link2 size={11} />}>
               Open page
             </Button>
+            <Button variant="secondary" size="sm" onClick={onNewTab} icon={<Plus size={11} />}>
+              New tab
+            </Button>
             <Button variant="secondary" size="sm" onClick={onRecord} icon={<Radio size={11} />}>
               Record
+            </Button>
+            <Button variant="secondary" size="sm" onClick={onConnect} loading={connectBusy} icon={<KeyRound size={11} />}>
+              Connect account
+            </Button>
+            <Button variant="ghost" size="sm" onClick={onCheck} loading={checkBusy} icon={<ShieldCheck size={11} />}>
+              Check sign-in
             </Button>
             <Button variant="ghost" size="sm" onClick={onClose}>
               Close
             </Button>
           </>
         ) : (
-          <Button variant="secondary" size="sm" onClick={onOpen} loading={busy} icon={<ExternalLink size={11} />}>
-            Open Chromium
-          </Button>
+          <>
+            <Button variant="secondary" size="sm" onClick={onOpen} loading={busy} icon={<ExternalLink size={11} />}>
+              {channel === "chrome" ? "Open in Chrome" : "Open Chromium"}
+            </Button>
+            <Button variant="ghost" size="sm" onClick={onConnect} loading={connectBusy} icon={<KeyRound size={11} />}>
+              Connect account
+            </Button>
+          </>
         )}
         <Button variant="ghost" size="sm" className="ml-auto" onClick={onUse} iconRight={<ArrowRight size={11} />}>
           Use in MCP

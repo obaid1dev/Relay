@@ -2,7 +2,10 @@ import type {
   ActivityEvent,
   ApiAnalysis,
   AppSettings,
+  BrowserAccountCheck,
   BrowserSession,
+  BrowserStatus,
+  BrowserTab,
   ClientDetection,
   Job,
   RelayProject,
@@ -214,18 +217,42 @@ export const api = {
 
   sessions: {
     list: () => request<{ sessions: BrowserSession[] }>("/sessions"),
+    status: () => request<{ status: BrowserStatus }>("/browser/status"),
     create: (name: string) =>
       request<{ session: BrowserSession }>("/sessions", { method: "POST", body: JSON.stringify({ name }) }),
     rename: (id: string, name: string) =>
       request<{ session: BrowserSession }>(`/sessions/${id}`, { method: "PATCH", body: JSON.stringify({ name }) }),
     open: (id: string) =>
-      request<{ status: string; currentUrl?: string }>(`/sessions/${id}/open`, { method: "POST" }),
+      request<{ status: string; currentUrl?: string; tabs: BrowserTab[]; session: BrowserSession }>(
+        `/sessions/${id}/open`,
+        { method: "POST" },
+      ),
     close: (id: string) => request<{ status: string; closed: boolean }>(`/sessions/${id}/close`, { method: "POST" }),
     navigate: (id: string, url: string) =>
       request<{ url: string; title: string }>(`/sessions/${id}/navigate`, {
         method: "POST",
         body: JSON.stringify({ url }),
       }),
+    tabs: (id: string) => request<{ tabs: BrowserTab[] }>(`/sessions/${id}/tabs`),
+    openTab: (id: string, url?: string) =>
+      request<{ tab: BrowserTab; tabs: BrowserTab[]; session: BrowserSession }>(`/sessions/${id}/tabs`, {
+        method: "POST",
+        body: JSON.stringify({ url: url?.trim() || undefined }),
+      }),
+    activateTab: (id: string, tabId: string) =>
+      request<{ tabs: BrowserTab[]; session: BrowserSession }>(`/sessions/${id}/tabs/${tabId}/activate`, {
+        method: "POST",
+      }),
+    closeTab: (id: string, tabId: string) =>
+      request<{ tabs: BrowserTab[]; session: BrowserSession }>(`/sessions/${id}/tabs/${tabId}`, {
+        method: "DELETE",
+      }),
+    connectAccount: (id: string, provider: "google" = "google") =>
+      request<{ provider: "google"; tab: BrowserTab; tabs: BrowserTab[]; session: BrowserSession; manual: boolean }>(
+        `/sessions/${id}/connect-account`,
+        { method: "POST", body: JSON.stringify({ provider }) },
+      ),
+    checkAccount: (id: string) => request<{ check: BrowserAccountCheck }>(`/sessions/${id}/check-account`, { method: "POST" }),
     remove: (id: string, opts: { force?: boolean; deleteFiles?: boolean } = {}) =>
       request<{ ok: boolean }>(
         `/sessions/${id}?force=${opts.force ? "true" : "false"}&deleteFiles=${opts.deleteFiles === false ? "false" : "true"}`,

@@ -1,6 +1,6 @@
 import type { AppSettings, RelayProject } from "@relay/shared";
 import { AppError } from "./errors.js";
-import { getSecret, getSession } from "./db.js";
+import { getSecret, getSession, getSettings } from "./db.js";
 
 export interface RuntimeEnvResult {
   env: Record<string, string>;
@@ -52,6 +52,8 @@ export async function buildRuntimeEnv(
       );
     }
     env.RELAY_BROWSER_PROFILE = session.profilePath;
+    env.RELAY_BROWSER_CHANNEL = settings.browserChannel;
+    env.RELAY_BROWSER_HEADLESS = settings.launchBrowserVisible ? "false" : "true";
   }
 
   return { env, warnings };
@@ -91,7 +93,12 @@ export async function buildConnectionEnv(
 
   if (project.sourceType === "website" && project.config.browserSessionId) {
     const session = getSession(project.config.browserSessionId);
-    if (session) env.RELAY_BROWSER_PROFILE = session.profilePath;
+    if (session) {
+      const settings = getSettings();
+      env.RELAY_BROWSER_PROFILE = session.profilePath;
+      env.RELAY_BROWSER_CHANNEL = settings.browserChannel;
+      env.RELAY_BROWSER_HEADLESS = settings.launchBrowserVisible ? "false" : "true";
+    }
   }
 
   for (const [key, value] of Object.entries(env)) {

@@ -4,10 +4,10 @@ import { detectClients, listRunningProcesses, revealInFileManager } from "@relay
 import { getJob } from "../jobs.js";
 import { addActivity, getSettings, listActivity, listProjects, listSessions, getStats } from "../db.js";
 import { AppError, asyncHandler } from "../errors.js";
-import { isSessionOpen, getOpenSessionUrl } from "@relay/website-analyzer";
 import { paths, APP_VERSION } from "../config.js";
 import { sampleOpenApiSpec } from "../sample.js";
 import { decorateProject } from "./projects.js";
+import { liveSession } from "./sessions.js";
 
 export const activityRouter = Router();
 
@@ -57,11 +57,7 @@ systemRouter.get(
     const projects = listProjects().map(decorateProject);
     const running = projects.filter((project) => project.status === "running").length;
     const base = getStats();
-    const sessions = listSessions().map((session) => ({
-      ...session,
-      status: isSessionOpen(session.id) ? ("open" as const) : ("closed" as const),
-      currentUrl: getOpenSessionUrl(session.id) ?? session.currentUrl,
-    }));
+    const sessions = listSessions().map(liveSession);
     res.json({
       settings: getSettings(),
       stats: {
